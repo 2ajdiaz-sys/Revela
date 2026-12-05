@@ -43,9 +43,10 @@ const BANDS = [['Rojo',0,'#e5483b'],['Naranja',30,'#f08a2c'],['Amarillo',60,'#e8
                ['Aguamarina',180,'#33c2c0'],['Azul',225,'#3d72e0'],['Morado',270,'#8a55d8'],['Magenta',315,'#d64bb4']];
 const GZ = [['s','Sombras'],['m','Medios'],['h','Luces'],['a','Global']];
 const KADJ = [['ex','Exposición',-3,3,.01],['co','Contraste'],['hi','Altas luces'],['sh','Sombras'],['wh','Blancos'],['bl','Negros'],
-              ['te','Temperatura'],['ti','Matiz'],['sa','Saturación'],['cl','Claridad'],['dh','Quitar neblina']];
+              ['te','Temperatura'],['ti','Matiz'],['sa','Saturación'],['tx','Textura'],['cl','Claridad'],['dh','Quitar neblina']];
+const KGRP = { luz: ['ex','co','hi','sh','wh','bl'], color: ['te','ti','sa'], textura: ['tx','cl','dh'] };
 const KA0 = () => Object.fromEntries(KADJ.map(a => [a[0], 0]));
-const KNAME = { object:'Objeto', brush:'Pincel', linear:'Lineal', radial:'Radial', sky:'Cielo', person:'Personas', lum:'Luminancia' };
+const KNAME = { object:'Objeto', brush:'Pincel', linear:'Lineal', radial:'Radial', sky:'Cielo', veg:'Vegetación', build:'Edificios', water:'Agua', mount:'Montañas', ground:'Suelo', person:'Personas', lum:'Luminancia' };
 const P = [
   { n:'Original', p:{} }, { n:'Auto', p:{} },
   { n:'Vívido', p:{ co:20, vi:40, sa:10, cl:15, sh:15, hi:-15 } },
@@ -123,6 +124,7 @@ void main(){vec2 q=(o-.5)/vw.x+.5+vw.yz;vec2 u=src(q);vec3 c=T(u);
    else if(a.x<3.5){w=dot(rm,g);}
    else{w=smoothstep(g.x-g.z,g.x,y0)*(1.-smoothstep(g.y,g.y+g.z,y0));}
    w=mix(w,1.-w,a.y);A+=kA1[i]*w;B+=kA2[i]*w;C+=kA3[i]*w;if(abs(float(i)-ov)<.5)ow=w;}
+  if(abs(C.w)>.001){vec2 d=px*2.;vec3 n=(T(u+vec2(d.x,0.))+T(u-vec2(d.x,0.))+T(u+vec2(0.,d.y))+T(u-vec2(0.,d.y)))*.25;c+=(T(u)-n)*clamp(C.w,-1.,1.)*(C.w>0.?2.5:1.);}
   c=tone(c,b,A.x,clamp(A.y,-1.,1.),A.z,A.w,C.y,C.z,B.x,B.y,B.w,C.x);
   c=mix(vec3(L(c)),c,1.+B.z);}
  c=mix(vec3(L(c)),c,1.+sa);
@@ -223,7 +225,7 @@ function setMasks(k, ovIdx) {
     else { let c = rids.indexOf(m.rid); if (c < 0 && rids.length < 4) { rids.push(m.rid); c = rids.length - 1; } if (c >= 0) g[c] = 1; }
     const a = m.a;
     G1.set([type, m.inv ? 1 : 0, (m.f ?? 50) / 100, 0], i * 4); G2.set(g, i * 4);
-    A1.set([a.ex, a.co / 100, a.hi / 100, a.sh / 100], i * 4); A2.set([a.te / 100, a.ti / 100, a.sa / 100, a.cl / 100], i * 4); A3.set([a.dh / 100, a.wh / 100, a.bl / 100, 0], i * 4);
+    A1.set([a.ex, a.co / 100, a.hi / 100, a.sh / 100], i * 4); A2.set([a.te / 100, a.ti / 100, a.sa / 100, a.cl / 100], i * 4); A3.set([a.dh / 100, a.wh / 100, a.bl / 100, (a.tx || 0) / 100], i * 4);
   });
   gl.uniform1f(un('kn'), n); gl.uniform1f(un('ov'), ovIdx); gl.uniform2f(un('isz'), iw, ih);
   if (n) { gl.uniform4fv(un('kG1'), G1); gl.uniform4fv(un('kG2'), G2); gl.uniform4fv(un('kA1'), A1); gl.uniform4fv(un('kA2'), A2); gl.uniform4fv(un('kA3'), A3); }
@@ -355,17 +357,106 @@ function isegmenter() {
   }
   return isegP;
 }
-async function objectMask(ux, uy) { // tap-to-select: the AI cuts out the object under the finger
-  const seg = await isegmenter(), W = small.width, H = small.height; let out = null;
+async function tapProb(ux, uy) { // probability map of the region under a point, from the on-device AI
+  const seg = await isegmenter(); let out = null;
   seg.segment(small, { keypoint: { x: ux, y: uy } }, r => {
     const ms = r.confidenceMasks || []; if (!ms.length) return;
-    const mw = ms[0].width, mh = ms[0].height, at = Math.min(mw * mh - 1, Math.round(uy * (mh - 1)) * mw + Math.round(ux * (mw - 1)));
+    const w = ms[0].width, h = ms[0].height, at = Math.min(w * h - 1, Math.round(uy * (h - 1)) * w + Math.round(ux * (w - 1)));
     let a = ms[ms.length - 1].getAsFloat32Array(); if (a[at] < .5 && ms.length > 1) a = ms[0].getAsFloat32Array();
-    const fg = a[at] < .5 ? Float32Array.from(a, v => 1 - v) : Float32Array.from(a);
-    out = mw === W && mh === H ? Uint8Array.from(fg, v => Math.round(cl01(v) * 255)) : upscale(fg, mw, mh, W, H);
+    out = { w, h, a: a[at] < .5 ? Float32Array.from(a, v => 1 - v) : Float32Array.from(a) };
   });
   if (!out) throw new Error('segment');
   return out;
+}
+const toMask = ({ a, w, h }) => w === small.width && h === small.height ? Uint8Array.from(a, v => Math.round(cl01(v) * 255)) : upscale(a, w, h, small.width, small.height);
+async function objectMask(ux, uy) { return toMask(await tapProb(ux, uy)); }
+async function skyMaskAI() {
+  // the AI "taps" several sky-looking points near the top; we keep their union, only where it touches the top edge
+  const W = small.width, H = small.height, px = smallPx, seeds = [];
+  const look = (fx, fy) => { const x = Math.round(fx * (W - 1)), y = Math.round(fy * (H - 1)); let mu = [0, 0, 0], v = 0; const ps = [];
+    for (let dy = -3; dy <= 3; dy += 3) for (let dx = -3; dx <= 3; dx += 3) { const i = (clamp(y + dy, 0, H - 1) * W + clamp(x + dx, 0, W - 1)) * 4; ps.push([px[i], px[i + 1], px[i + 2]]); }
+    ps.forEach(p => p.forEach((c, k) => mu[k] += c / ps.length)); ps.forEach(p => p.forEach((c, k) => v += (c - mu[k]) ** 2 / ps.length));
+    const l = (.2126 * mu[0] + .7152 * mu[1] + .0722 * mu[2]) / 255, blue = (mu[2] - (mu[0] + mu[1]) / 2) / 255;
+    return { fx, fy, l, v, score: l + blue * .8 - Math.sqrt(v) / 40 }; };
+  for (const fy of [.02, .07, .13]) for (const fx of [.06, .2, .35, .5, .65, .8, .94]) { const c = look(fx, fy); if (c.l > .04 && c.v < 1200) seeds.push(c); }
+  // spread the taps out and favour different colours, so blue sky and clouds both get picked
+  const use = [];
+  while (use.length < 6 && seeds.length) {
+    let bi = -1, bs = -1e9;
+    seeds.forEach((c, i) => { const far = use.length ? Math.min(...use.map(u => Math.hypot(u.fx - c.fx, (u.fy - c.fy) * 3))) : 1; const sc = far - Math.sqrt(c.v) / 60 + c.score * .2; if (sc > bs) { bs = sc; bi = i; } });
+    use.push(seeds.splice(bi, 1)[0]);
+  }
+  if (!use.length) return null;
+  let U = null;
+  for (const c of use) {
+    const m = await tapProb(c.fx, c.fy);
+    let top = 0; for (let x = 0; x < m.w; x++) if (m.a[x] > .5) top++;
+    let area = 0; for (let i = 0; i < m.a.length; i += 7) if (m.a[i] > .5) area++;
+    if (top < m.w * .03 || area * 7 > m.a.length * .85) continue; // must reach the top edge and not be the whole photo
+    if (!U) U = { w: m.w, h: m.h, a: Float32Array.from(m.a) }; else for (let i = 0; i < U.a.length; i++) U.a[i] = Math.max(U.a[i], m.a[i]);
+  }
+  if (!U) return null;
+  // keep only regions connected to the top edge (drops water reflections and isolated look-alikes)
+  const { w, h, a } = U, seen = new Uint8Array(w * h), q = [];
+  for (let x = 0; x < w; x++) if (a[x] > .5) { seen[x] = 1; q.push(x); }
+  while (q.length) { const i = q.pop(), x = i % w; for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < a.length && !seen[j] && a[j] > .5) { seen[j] = 1; q.push(j); } }
+  const gate = boxBlur(Float32Array.from(seen), w, h, 3, 1); // keep soft edges next to the kept region
+  for (let i = 0; i < a.length; i++) a[i] *= cl01(gate[i] * 2.5);
+  return toMask(U);
+}
+/* scene understanding (DeepLab v3 trained on ADE20K, 150 kinds of things) for sky, plants, buildings, water... */
+const SCENE = {
+  sky:    { n: 'Cielo', c: [3] },
+  veg:    { n: 'Vegetación', c: [5, 10, 18, 30, 67, 73] },
+  build:  { n: 'Edificios', c: [2, 26, 49] },
+  water:  { n: 'Agua', c: [22, 27, 61, 129] },
+  mount:  { n: 'Montañas', c: [17, 35, 69] },
+  ground: { n: 'Suelo', c: [4, 7, 12, 14, 47, 53] }
+};
+let sceneP = null; const sceneMemo = new WeakMap();
+function sceneNet() {
+  if (!sceneP) {
+    sceneP = (async () => {
+      const base = new URL('vendor/ort/', location.href).href, ort = await import(base + 'ort.wasm.min.mjs');
+      ort.env.wasm.wasmPaths = base; ort.env.wasm.numThreads = 1;
+      const s = await ort.InferenceSession.create(new URL('models/scene_ade20k.onnx', location.href).href, { executionProviders: ['wasm'] });
+      return { ort, s };
+    })();
+    sceneP.catch(() => { sceneP = null; });
+  }
+  return sceneP;
+}
+async function sceneRun() { // class scores for the current photo, computed once per photo
+  if (sceneMemo.has(small)) return sceneMemo.get(small);
+  const { ort, s } = await sceneNet(), N = 513, W = small.width, H = small.height, k = N / Math.max(W, H), w = Math.round(W * k), h = Math.round(H * k);
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(small, 0, 0, w, h);
+  const px = x.getImageData(0, 0, w, h).data, inp = new Float32Array(N * N * 3); // zeros = mid-grey padding
+  for (let y = 0; y < h; y++) for (let X = 0; X < w; X++) { const i = (y * w + X) * 4, o = (y * N + X) * 3; inp[o] = px[i] / 127.5 - 1; inp[o + 1] = px[i + 1] / 127.5 - 1; inp[o + 2] = px[i + 2] / 127.5 - 1; }
+  const out = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', inp, [1, N, N, 3]) }), t = out[s.outputNames[0]];
+  const G = t.dims[1], C = t.dims[3], r = { d: t.data, G, C, w: Math.min(G, Math.round((w - 1) * (G - 1) / (N - 1)) + 1), h: Math.min(G, Math.round((h - 1) * (G - 1) / (N - 1)) + 1) };
+  sceneMemo.set(small, r); return r;
+}
+function guided(p, W, H, r, eps) { // edge-aware refinement: the mask follows the photo's own edges
+  const n = W * H, I = new Float32Array(n);
+  for (let i = 0; i < n; i++) I[i] = (.299 * smallPx[i * 4] + .587 * smallPx[i * 4 + 1] + .114 * smallPx[i * 4 + 2]) / 255;
+  const II = Float32Array.from(I, v => v * v), Ip = Float32Array.from(I, (v, i) => v * p[i]), mI = boxBlur(Float32Array.from(I), W, H, r, 1), mp = boxBlur(Float32Array.from(p), W, H, r, 1);
+  boxBlur(II, W, H, r, 1); boxBlur(Ip, W, H, r, 1);
+  const A = new Float32Array(n), B = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const v = II[i] - mI[i] * mI[i]; A[i] = (Ip[i] - mI[i] * mp[i]) / (v + eps); B[i] = mp[i] - A[i] * mI[i]; }
+  boxBlur(A, W, H, r, 1); boxBlur(B, W, H, r, 1);
+  for (let i = 0; i < n; i++) I[i] = A[i] * I[i] + B[i];
+  return I;
+}
+async function sceneMask(t) {
+  const { d, G, C, w, h } = await sceneRun(), want = SCENE[t].c, pr = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const o = (y * G + x) * C; let mx = -1e9; for (let k = 0; k < C; k++) if (d[o + k] > mx) mx = d[o + k];
+    let s = 0, a = 0; for (let k = 0; k < C; k++) { const e = Math.exp(d[o + k] - mx); s += e; if (want.includes(k)) a += e; }
+    pr[y * w + x] = a / s;
+  }
+  const W = small.width, H = small.height, up = upscale(pr, w, h, W, H), p = Float32Array.from(up, v => v / 255);
+  const q = guided(p, W, H, Math.max(4, Math.round(Math.max(W, H) / 110)), 4e-4);
+  return Uint8Array.from(q, v => Math.round(cl01((v - .5) * 1.6 + .5) * 255));
 }
 function segmenter() {
   if (!segP) {
@@ -537,7 +628,7 @@ let cur = null, S = fresh(), H = [], hp = -1, tab = 'luz', ch = 'm', band = 0, g
 let V = { z: 1, x: 0, y: 0 }, thumbs = { b: [], u: [] }, dirty = true, manage = false, ksel = null, showOv = false;
 const B = { s: 60, h: 50, f: 70, e: 0, ...ls.get('brush', {}) };
 const HT = { s: 40, f: 40, m: 'heal', ...ls.get('heal', {}) };
-let hsel = null, pick = null; // pick: {add: mask} while waiting for a tap on the object
+let hsel = null, pick = null, kgrp = 'luz'; // pick: {add: mask} while waiting for a tap on the object
 const selSpot = () => S.h.find(p => p.id === hsel);
 const stage = $('#stage'), pn = $('#panel'), ovl = $('#ovl');
 const selMask = () => S.k.find(m => m.id === ksel);
@@ -810,20 +901,42 @@ function maskPanel() {
   if (m) {
     h += `<div class="chips" style="margin-top:10px"><button class="chip${showOv ? ' on' : ''}" id="kov">Ver zona</button><button class="chip${m.inv ? ' on' : ''}" id="kinv">Invertir</button><button class="chip" id="kdup">Duplicar</button><button class="chip" id="kdel" style="color:var(--bad)">Eliminar</button></div>`;
     if (m.t === 'object') h += '<div class="chips" style="margin-top:8px"><button class="chip add" id="kpick">+ Añadir otro objeto</button></div>';
-    if (m.rid) h += (m.t === 'brush' ? '' : `<p class="hint">${{ sky: 'Cielo detectado', person: 'Personas detectadas', object: 'Objeto seleccionado' }[m.t]} automáticamente. Si sobra o falta algo, retócalo con el pincel: «Borrar» quita zona y «Pintar» la añade. Con «Invertir» editas todo lo demás.</p>`) +
+    if (m.rid) h += (m.t === 'brush' ? '' : `<p class="hint">${m.t === 'person' ? 'Personas detectadas' : m.t === 'object' ? 'Objeto seleccionado' : 'Zona de «' + (SCENE[m.t] ? SCENE[m.t].n : 'máscara') + '» detectada'} automáticamente. Si sobra o falta algo, retócalo con el pincel: «Borrar» quita zona y «Pintar» la añade. Con «Invertir» editas todo lo demás.</p>`) +
       `<div class="sub">${m.t === 'brush' ? 'Pincel' : 'Retocar con pincel'}</div><div class="chips"><button class="chip${B.e ? '' : ' on'}" data-be="0">Pintar</button><button class="chip${B.e ? ' on' : ''}" data-be="1">Borrar</button></div>` +
       row('bs', 'Tamaño', 8, 300) + row('bh', 'Dureza', 0, 100) + row('bf', 'Flujo', 5, 100) + '<p class="hint">Pinta sobre la foto con un dedo. Con dos dedos amplías y te mueves.</p>';
     else if (m.t === 'linear') h += '<p class="hint">Arrastra los puntos sobre la foto: el efecto es total en la línea del punto naranja y desaparece hacia la discontinua. El punto blanco mueve todo.</p>';
     else if (m.t === 'radial') h += row('kf', 'Difuminado', 0, 100) + '<p class="hint">Arrastra el punto naranja para moverla y los blancos para cambiar su tamaño.</p>';
     else if (m.t === 'lum') h += row('klo', 'Desde', 0, 100) + row('khi', 'Hasta', 0, 100) + row('kft', 'Suavidad', 0, 50) + '<p class="hint">Selecciona las zonas de la foto según lo claras u oscuras que son.</p>';
-    h += '<div class="sub">Ajustes de esta máscara</div>' + KADJ.map(a => row('k_' + a[0], ...a.slice(1))).join('');
+    const mod = g => KGRP[g].some(k => m.a[k]);
+    h += '<div class="sub">Ajustes de esta máscara</div><div class="chips">' + [['luz', 'Luz'], ['color', 'Color'], ['textura', 'Textura']].map(([g, n]) => `<button class="chip${kgrp === g ? ' on' : ''}" data-kg="${g}">${n}${mod(g) ? ' •' : ''}</button>`).join('') + '</div>' +
+      KADJ.filter(a => KGRP[kgrp].includes(a[0])).map(a => row('k_' + a[0], ...a.slice(1))).join('') +
+      '<button class="chip" id="kreset" style="margin-top:8px">Restablecer ajustes de la máscara</button>';
   }
   pn.innerHTML = h;
 }
+const MTYPES = [
+  ['object', 'Objeto', 'Toca algo de la foto y la IA lo recorta', '<path d="M5 7l7-4 7 4v10l-7 4-7-4z"/><path d="M5 7l7 4 7-4M12 11v10"/>'],
+  ['person', 'Personas', 'Detecta a las personas automáticamente', '<circle cx="12" cy="7" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/>'],
+  ['sky', 'Cielo', 'La IA reconoce el cielo y las nubes', '<path d="M7 18a4 4 0 0 1-.6-8A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/>'],
+  ['veg', 'Vegetación', 'Árboles, césped y plantas', '<path d="M12 22V12"/><path d="M12 12c-4 0-7-3-7-7 4 0 7 3 7 7zM12 14c3 0 6-2.5 6-6-3.5 0-6 2.5-6 6z"/>'],
+  ['build', 'Edificios', 'Casas, fachadas y paredes', '<path d="M4 21V7l6-3v17M10 21V9l10 3v9M2 21h20"/><path d="M14 15h2M14 18h2M6 10h2M6 14h2"/>'],
+  ['water', 'Agua', 'Mar, ríos y lagos', '<path d="M2 9c2.5-2 5-2 7.5 0s5 2 7.5 0 3.5-1.3 5 0M2 15c2.5-2 5-2 7.5 0s5 2 7.5 0 3.5-1.3 5 0"/>'],
+  ['mount', 'Montañas', 'Montañas, colinas y rocas', '<path d="M2 20l7-12 4 6 3-4 6 10z"/>'],
+  ['ground', 'Suelo', 'Caminos, arena, tierra y suelos', '<path d="M2 18h20M5 14h14M8 10h8" /><path d="M12 21v-3"/>'],
+  ['brush', 'Pincel', 'Pinta tú la zona con el dedo', '<path d="M18 3l3 3-9 9-3-3z"/><path d="M9 12c-3 0-5 2-5 5 0 2-1 3-2 4 4 0 9-1 9-6"/>'],
+  ['linear', 'Degradado lineal', 'Efecto que se desvanece en línea recta', '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18" stroke-dasharray="3 3"/>'],
+  ['radial', 'Degradado circular', 'Óvalo que puedes mover y difuminar', '<circle cx="12" cy="12" r="9" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="4"/>'],
+  ['lum', 'Rango de luminancia', 'Zonas claras u oscuras', '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>']
+];
+function maskChooser() {
+  openSheet('<h2>Nueva máscara</h2><div class="mgrid">' + MTYPES.map(([t, n, d, ic]) => `<button class="mtype" data-nt="${t}"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ic}</svg><b>${n}</b><span>${d}</span></button>`).join('') +
+    '</div><button class="act cancel" data-nt="x">Cancelar</button>', 'Nueva máscara');
+  sh.onclick = e => { const b = e.target.closest('[data-nt]'); if (!b) return; closeSheet(); if (b.dataset.nt !== 'x') addMask(b.dataset.nt); };
+}
 async function addMask(t) {
   if (S.k.length >= 8) { toast('Máximo 8 máscaras por foto'); return; }
-  const raster = t === 'brush' || t === 'sky' || t === 'person' || t === 'object';
-  if (raster && S.k.filter(m => m.rid).length >= 4) { toast('Máximo 4 máscaras de pincel, cielo o personas'); return; }
+  const raster = t === 'brush' || t === 'person' || t === 'object' || t in SCENE;
+  if (raster && S.k.filter(m => m.rid).length >= 4) { toast('Máximo 4 máscaras de pincel, objeto, persona o elemento detectado'); return; }
   if (t === 'object') { pick = { add: null }; panel(); toast('Toca el objeto que quieres seleccionar', 3500); isegmenter().catch(() => {}); return; }
   const cnt = S.k.filter(m => m.t === t).length + 1;
   const m = { id: uid(), t, n: KNAME[t] + (cnt > 1 ? ' ' + cnt : ''), inv: 0, f: 50, g: [0, 0, 0, 0], a: KA0() };
@@ -833,7 +946,17 @@ async function addMask(t) {
   if (raster) {
     const w = small.width, hh = small.height; let d;
     if (t === 'brush') d = new Uint8Array(w * hh);
-    else if (t === 'sky') { toast('Buscando el cielo…'); await frame(); d = skyMask(); if (d.filter(v => v > 128).length < d.length * .01) { toast('No he encontrado cielo. Puedes pintarlo con un pincel.', 3500); return; } }
+    else if (t in SCENE) {
+      const nm = SCENE[t].n.toLowerCase();
+      toast(`Analizando la escena (${nm})… La primera vez se descarga el detector (20 MB).`, 15000); await frame();
+      try { d = await sceneMask(t); }
+      catch (err) {
+        console.warn(err); d = null;
+        if (t !== 'sky') { toast('No se pudo cargar el detector de escenas. La primera vez necesita conexión.', 4000); return; }
+        try { d = await skyMaskAI(); } catch { d = skyMask(); }
+      }
+      if (!d || d.filter(v => v > 128).length < d.length * .005) { toast(`No he encontrado ${nm} en esta foto. Prueba con «Objeto» tocándolo, o píntalo con el pincel.`, 4500); return; }
+    }
     else {
       toast('Buscando personas… La primera vez se descarga el detector (35 MB).', 6000); await frame();
       try { d = await personMask(); } catch { toast('No se pudo cargar el detector de personas. La primera vez necesita conexión.', 4000); return; }
@@ -907,12 +1030,14 @@ pn.addEventListener('click', async e => {
   if (b.id === 'greset') { S.g[gz] = GR0()[gz]; commit(); panel(); return; }
   if (b.dataset.ch) { ch = b.dataset.ch; panel(); return; }
   if (b.dataset.mk) { ksel = b.dataset.mk; panel(); return; }
-  if (b.id === 'kadd') { actions([['Seleccionar objeto', () => addMask('object')], ['Seleccionar personas', () => addMask('person')], ['Seleccionar cielo', () => addMask('sky')], ['Pincel', () => addMask('brush')], ['Degradado lineal', () => addMask('linear')], ['Degradado radial (circular)', () => addMask('radial')], ['Rango de luminancia', () => addMask('lum')]], 'Nueva máscara'); return; }
+  if (b.id === 'kadd') { maskChooser(); return; }
   if (b.dataset.hm) { HT.m = b.dataset.hm; ls.set('heal', HT); const sp = selSpot(); if (sp) { sp.m = HT.m; commit(); req(); } panel(); return; }
   if (b.id === 'hdel') { S.h = S.h.filter(p => p.id !== hsel); hsel = null; commit(); panel(); return; }
   if (b.id === 'hclr') { if (await ask('¿Quitar todos los puntos corregidos?', 'Quitar todos')) { S.h = []; hsel = null; commit(); panel(); } return; }
   if (b.dataset.be != null) { B.e = +b.dataset.be; ls.set('brush', B); panel(); return; }
   const m = selMask();
+  if (b.dataset.kg) { kgrp = b.dataset.kg; panel(); return; }
+  if (b.id === 'kreset') { const m = selMask(); if (m) { m.a = KA0(); commit(); panel(); } return; }
   if (b.id === 'kpickx') { pick = null; panel(); return; }
   if (m && b.id === 'kpick') { pick = { add: m }; panel(); toast('Toca otro objeto para añadirlo', 3000); return; }
   if (b.id === 'kov') { showOv = !showOv; syncOvChip(); req(); return; }

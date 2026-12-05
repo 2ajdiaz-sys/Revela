@@ -8,7 +8,7 @@ Editor de fotos para el móvil que se instala como una app (PWA). Funciona sin c
 - Color: temperatura, matiz, intensidad, saturación.
 - Mezcla de color: tono, saturación y luminancia de 8 colores.
 - Gradación de color con ruedas para sombras, medios tonos, luces y global, con fusión y equilibrio.
-- Máscaras (hasta 8 por foto) con sus propios ajustes: seleccionar objeto con un toque, personas y cielo automáticos (IA en el propio móvil), pincel, degradado lineal, degradado radial y rango de luminancia. Se pueden invertir, duplicar y retocar con pincel.
+- Máscaras (hasta 8 por foto), cada una con sus propios ajustes de Luz, Color y Textura: seleccionar objeto con un toque, personas, y detección de cielo, vegetación, edificios, agua, montañas y suelo con IA de comprensión de escenas (en el propio móvil), pincel, degradado lineal, degradado radial y rango de luminancia. Se pueden invertir, duplicar y retocar con pincel.
 - Efectos: claridad, quitar neblina, viñeta, grano, desvanecer.
 - Detalle: enfoque y reducción de ruido.
 - Curva de tonos RGB y por canal.
@@ -27,4 +27,4 @@ Es una web estática sin compilación. En GitHub: Settings → Pages → Deploy 
 Al cambiar archivos, sube el número de `CACHE` en `sw.js` para que los móviles reciban la versión nueva.
 
 ## Créditos
-La detección de personas usa MediaPipe Tasks Vision y los modelos selfie_multiclass y magic_touch de Google (licencia Apache 2.0), incluidos en `vendor/` y `models/`.
+La detección de personas y objetos usa MediaPipe Tasks Vision y los modelos selfie_multiclass y magic_touch de Google (licencia Apache 2.0). La detección de cielo, vegetación, edificios, agua, montañas y suelo usa el modelo DeepLab v3 (MobileNetV2, ADE20K) de TensorFlow Models (Apache 2.0), convertido a ONNX y ejecutado con ONNX Runtime Web (licencia MIT). Todo va incluido en `vendor/` y `models/`.
