@@ -7,6 +7,8 @@ Editor de fotos para el móvil que se instala como una app (PWA). Funciona sin c
 - Luz: exposición, contraste, altas luces, sombras, blancos, negros.
 - Color: temperatura, matiz, intensidad, saturación.
 - Mezcla de color: tono, saturación y luminancia de 8 colores.
+- Gradación de color con ruedas para sombras, medios tonos, luces y global, con fusión y equilibrio.
+- Máscaras (hasta 8 por foto) con sus propios ajustes: pincel, degradado lineal, degradado radial, cielo automático, personas automáticas (IA en el propio móvil) y rango de luminancia. Se pueden invertir, duplicar y retocar con pincel.
 - Efectos: claridad, quitar neblina, viñeta, grano, desvanecer.
 - Detalle: enfoque y reducción de ruido.
 - Curva de tonos RGB y por canal.
@@ -22,3 +24,6 @@ Editor de fotos para el móvil que se instala como una app (PWA). Funciona sin c
 ## Publicar
 Es una web estática sin compilación. En GitHub: Settings → Pages → Deploy from a branch → `main` / `(root)`.
 Al cambiar archivos, sube el número de `CACHE` en `sw.js` para que los móviles reciban la versión nueva.
+
+## Créditos
+La detección de personas usa MediaPipe Tasks Vision y el modelo selfie_multiclass de Google (licencia Apache 2.0), incluidos en `vendor/` y `models/`.
