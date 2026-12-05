@@ -45,7 +45,7 @@ const GZ = [['s','Sombras'],['m','Medios'],['h','Luces'],['a','Global']];
 const KADJ = [['ex','Exposición',-3,3,.01],['co','Contraste'],['hi','Altas luces'],['sh','Sombras'],['wh','Blancos'],['bl','Negros'],
               ['te','Temperatura'],['ti','Matiz'],['sa','Saturación'],['cl','Claridad'],['dh','Quitar neblina']];
 const KA0 = () => Object.fromEntries(KADJ.map(a => [a[0], 0]));
-const KNAME = { brush:'Pincel', linear:'Lineal', radial:'Radial', sky:'Cielo', person:'Personas', lum:'Luminancia' };
+const KNAME = { object:'Objeto', brush:'Pincel', linear:'Lineal', radial:'Radial', sky:'Cielo', person:'Personas', lum:'Luminancia' };
 const P = [
   { n:'Original', p:{} }, { n:'Auto', p:{} },
   { n:'Vívido', p:{ co:20, vi:40, sa:10, cl:15, sh:15, hi:-15 } },
@@ -340,13 +340,37 @@ function skyMask() {
   boxBlur(m, w, h, 1, 2);
   return upscale(m, w, h, W, H);
 }
-let segP = null;
+let visP = null, segP = null, isegP = null;
+function vision() {
+  if (!visP) {
+    visP = (async () => { const base = new URL('vendor/mediapipe/', location.href).href, v = await import(base + 'vision_bundle.mjs'); return { v, fs: await v.FilesetResolver.forVisionTasks(base + 'wasm') }; })();
+    visP.catch(() => { visP = null; });
+  }
+  return visP;
+}
+function isegmenter() {
+  if (!isegP) {
+    isegP = vision().then(({ v, fs }) => v.InteractiveSegmenter.createFromOptions(fs, { baseOptions: { modelAssetPath: new URL('models/magic_touch.tflite', location.href).href, delegate: 'CPU' }, outputCategoryMask: false, outputConfidenceMasks: true }));
+    isegP.catch(() => { isegP = null; });
+  }
+  return isegP;
+}
+async function objectMask(ux, uy) { // tap-to-select: the AI cuts out the object under the finger
+  const seg = await isegmenter(), W = small.width, H = small.height; let out = null;
+  seg.segment(small, { keypoint: { x: ux, y: uy } }, r => {
+    const ms = r.confidenceMasks || []; if (!ms.length) return;
+    const mw = ms[0].width, mh = ms[0].height, at = Math.min(mw * mh - 1, Math.round(uy * (mh - 1)) * mw + Math.round(ux * (mw - 1)));
+    let a = ms[ms.length - 1].getAsFloat32Array(); if (a[at] < .5 && ms.length > 1) a = ms[0].getAsFloat32Array();
+    const fg = a[at] < .5 ? Float32Array.from(a, v => 1 - v) : Float32Array.from(a);
+    out = mw === W && mh === H ? Uint8Array.from(fg, v => Math.round(cl01(v) * 255)) : upscale(fg, mw, mh, W, H);
+  });
+  if (!out) throw new Error('segment');
+  return out;
+}
 function segmenter() {
   if (!segP) {
     segP = (async () => {
-      const base = new URL('vendor/mediapipe/', location.href).href;
-      const v = await import(base + 'vision_bundle.mjs');
-      const fs = await v.FilesetResolver.forVisionTasks(base + 'wasm');
+      const { v, fs } = await vision();
       return v.ImageSegmenter.createFromOptions(fs, { baseOptions: { modelAssetPath: new URL('models/selfie_multiclass_256x256.tflite', location.href).href, delegate: 'CPU' },
         runningMode: 'IMAGE', outputCategoryMask: false, outputConfidenceMasks: true });
     })();
@@ -513,7 +537,7 @@ let cur = null, S = fresh(), H = [], hp = -1, tab = 'luz', ch = 'm', band = 0, g
 let V = { z: 1, x: 0, y: 0 }, thumbs = { b: [], u: [] }, dirty = true, manage = false, ksel = null, showOv = false;
 const B = { s: 60, h: 50, f: 70, e: 0, ...ls.get('brush', {}) };
 const HT = { s: 40, f: 40, m: 'heal', ...ls.get('heal', {}) };
-let hsel = null;
+let hsel = null, pick = null; // pick: {add: mask} while waiting for a tap on the object
 const selSpot = () => S.h.find(p => p.id === hsel);
 const stage = $('#stage'), pn = $('#panel'), ovl = $('#ovl');
 const selMask = () => S.k.find(m => m.id === ksel);
@@ -780,11 +804,13 @@ function panel() {
 }
 function maskPanel() {
   const m = selMask();
+  if (pick) { pn.innerHTML = '<h2>Seleccionar objeto</h2><p class="q">Toca sobre la foto el objeto que quieres seleccionar.</p><p class="hint">Funciona mejor tocando en el centro del objeto. Con dos dedos puedes ampliar antes de tocar.</p><button class="chip" id="kpickx">Cancelar</button>'; return; }
   let h = '<h2>Máscaras</h2><div class="chips">' + S.k.map(x => `<button class="chip${x.id === ksel ? ' on' : ''}" data-mk="${esc(x.id)}">${esc(x.n)}${x.inv ? ' (invertida)' : ''}</button>`).join('') + '<button class="chip add" id="kadd">+ Nueva máscara</button></div>';
   if (!S.k.length) h += '<p class="hint">Una máscara aplica ajustes solo a una zona: oscurece el cielo, ilumina una cara o da calidez al fondo. Pulsa «Nueva máscara» para empezar.</p>';
   if (m) {
     h += `<div class="chips" style="margin-top:10px"><button class="chip${showOv ? ' on' : ''}" id="kov">Ver zona</button><button class="chip${m.inv ? ' on' : ''}" id="kinv">Invertir</button><button class="chip" id="kdup">Duplicar</button><button class="chip" id="kdel" style="color:var(--bad)">Eliminar</button></div>`;
-    if (m.rid) h += (m.t === 'brush' ? '' : `<p class="hint">${m.t === 'sky' ? 'Cielo' : 'Personas'} detectado automáticamente. Si sobra o falta algo, retócalo con el pincel: «Borrar» quita zona y «Pintar» la añade. Con «Invertir» editas todo lo demás.</p>`) +
+    if (m.t === 'object') h += '<div class="chips" style="margin-top:8px"><button class="chip add" id="kpick">+ Añadir otro objeto</button></div>';
+    if (m.rid) h += (m.t === 'brush' ? '' : `<p class="hint">${{ sky: 'Cielo detectado', person: 'Personas detectadas', object: 'Objeto seleccionado' }[m.t]} automáticamente. Si sobra o falta algo, retócalo con el pincel: «Borrar» quita zona y «Pintar» la añade. Con «Invertir» editas todo lo demás.</p>`) +
       `<div class="sub">${m.t === 'brush' ? 'Pincel' : 'Retocar con pincel'}</div><div class="chips"><button class="chip${B.e ? '' : ' on'}" data-be="0">Pintar</button><button class="chip${B.e ? ' on' : ''}" data-be="1">Borrar</button></div>` +
       row('bs', 'Tamaño', 8, 300) + row('bh', 'Dureza', 0, 100) + row('bf', 'Flujo', 5, 100) + '<p class="hint">Pinta sobre la foto con un dedo. Con dos dedos amplías y te mueves.</p>';
     else if (m.t === 'linear') h += '<p class="hint">Arrastra los puntos sobre la foto: el efecto es total en la línea del punto naranja y desaparece hacia la discontinua. El punto blanco mueve todo.</p>';
@@ -796,8 +822,9 @@ function maskPanel() {
 }
 async function addMask(t) {
   if (S.k.length >= 8) { toast('Máximo 8 máscaras por foto'); return; }
-  const raster = t === 'brush' || t === 'sky' || t === 'person';
+  const raster = t === 'brush' || t === 'sky' || t === 'person' || t === 'object';
   if (raster && S.k.filter(m => m.rid).length >= 4) { toast('Máximo 4 máscaras de pincel, cielo o personas'); return; }
+  if (t === 'object') { pick = { add: null }; panel(); toast('Toca el objeto que quieres seleccionar', 3500); isegmenter().catch(() => {}); return; }
   const cnt = S.k.filter(m => m.t === t).length + 1;
   const m = { id: uid(), t, n: KNAME[t] + (cnt > 1 ? ' ' + cnt : ''), inv: 0, f: 50, g: [0, 0, 0, 0], a: KA0() };
   if (t === 'linear') { const [a, b] = [o2u(.5, .12), o2u(.5, .55)]; m.g = [...a, ...b]; }
@@ -816,6 +843,24 @@ async function addMask(t) {
   }
   S.k.push(m); ksel = m.id; showOv = true; commit(); panel(); req();
   if (raster && t !== 'brush') toast('Zona detectada (en rojo)');
+}
+
+async function doPick(e) {
+  const [ox, oy] = clientToO(e.clientX, e.clientY); if (ox < 0 || oy < 0 || ox > 1 || oy > 1) return;
+  const [ux, uy] = o2u(ox, oy); if (ux < 0 || uy < 0 || ux > 1 || uy > 1) return;
+  const job = pick; toast('Seleccionando… La primera vez se descarga el detector.', 8000); await frame();
+  let d; try { d = await objectMask(ux, uy); } catch { toast('No se pudo cargar el detector de objetos. La primera vez necesita conexión.', 4000); return; }
+  if (d.filter(v => v > 128).length < 20) { toast('No he podido separar ese objeto. Toca más cerca de su centro.', 3500); return; }
+  pick = null; const w = small.width, hh = small.height;
+  if (job.add && S.k.includes(job.add)) { // add this object to the existing mask
+    const old = R.get(job.add.rid), nd = new Uint8Array(old.d); for (let i = 0; i < nd.length; i++) nd[i] = Math.max(nd[i], d[i]);
+    job.add.rid = uid(); R.set(job.add.rid, { w, h: hh, d: nd }); ksel = job.add.id;
+  } else {
+    if (S.k.length >= 8 || S.k.filter(m => m.rid).length >= 4) { toast('Has llegado al máximo de máscaras'); return; }
+    const cnt = S.k.filter(m => m.t === 'object').length + 1, m = { id: uid(), t: 'object', n: 'Objeto' + (cnt > 1 ? ' ' + cnt : ''), inv: 0, f: 50, g: [0, 0, 0, 0], a: KA0(), rid: uid() };
+    R.set(m.rid, { w, h: hh, d }); S.k.push(m); ksel = m.id;
+  }
+  showOv = true; commit(); panel(); req(); toast('Objeto seleccionado (en rojo)');
 }
 
 /* colour wheel for grading */
@@ -840,7 +885,7 @@ function wdraw() {
   const gv = $('#gval'); if (gv) gv.textContent = z.s ? `Tono ${z.h}° · Intensidad ${z.s}` : 'Sin color';
 }
 
-$('#tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.t; manage = false; panel(); pn.scrollTop = 0; b.scrollIntoView({ inline: 'nearest', block: 'nearest' }); };
+$('#tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.t; pick = null; manage = false; panel(); pn.scrollTop = 0; b.scrollIntoView({ inline: 'nearest', block: 'nearest' }); };
 pn.addEventListener('input', e => {
   const i = e.target; if (i.type !== 'range') return;
   const k = i.id.slice(2), v = +i.value; setV(k, v); fill(i); $('#o-' + k).textContent = fmt(k, v); if (k !== 'bs' && k !== 'bh' && k !== 'bf' && !((k === 'hs' || k === 'hf') && !selSpot())) req();
@@ -862,12 +907,14 @@ pn.addEventListener('click', async e => {
   if (b.id === 'greset') { S.g[gz] = GR0()[gz]; commit(); panel(); return; }
   if (b.dataset.ch) { ch = b.dataset.ch; panel(); return; }
   if (b.dataset.mk) { ksel = b.dataset.mk; panel(); return; }
-  if (b.id === 'kadd') { actions([['Pincel', () => addMask('brush')], ['Degradado lineal', () => addMask('linear')], ['Degradado radial', () => addMask('radial')], ['Seleccionar cielo', () => addMask('sky')], ['Seleccionar personas', () => addMask('person')], ['Rango de luminancia', () => addMask('lum')]], 'Nueva máscara'); return; }
+  if (b.id === 'kadd') { actions([['Seleccionar objeto', () => addMask('object')], ['Seleccionar personas', () => addMask('person')], ['Seleccionar cielo', () => addMask('sky')], ['Pincel', () => addMask('brush')], ['Degradado lineal', () => addMask('linear')], ['Degradado radial (circular)', () => addMask('radial')], ['Rango de luminancia', () => addMask('lum')]], 'Nueva máscara'); return; }
   if (b.dataset.hm) { HT.m = b.dataset.hm; ls.set('heal', HT); const sp = selSpot(); if (sp) { sp.m = HT.m; commit(); req(); } panel(); return; }
   if (b.id === 'hdel') { S.h = S.h.filter(p => p.id !== hsel); hsel = null; commit(); panel(); return; }
   if (b.id === 'hclr') { if (await ask('¿Quitar todos los puntos corregidos?', 'Quitar todos')) { S.h = []; hsel = null; commit(); panel(); } return; }
   if (b.dataset.be != null) { B.e = +b.dataset.be; ls.set('brush', B); panel(); return; }
   const m = selMask();
+  if (b.id === 'kpickx') { pick = null; panel(); return; }
+  if (m && b.id === 'kpick') { pick = { add: m }; panel(); toast('Toca otro objeto para añadirlo', 3000); return; }
   if (b.id === 'kov') { showOv = !showOv; syncOvChip(); req(); return; }
   if (m && b.id === 'kinv') { m.inv = m.inv ? 0 : 1; commit(); panel(); return; }
   if (m && b.id === 'kdup') {
@@ -969,7 +1016,7 @@ function addSpot(e) {
 
 /* brush painting */
 let stroke = null;
-const brushMode = () => tab === 'mascaras' && !cmp && selMask() && !!selMask().rid;
+const brushMode = () => tab === 'mascaras' && !cmp && !pick && selMask() && !!selMask().rid;
 function stamp(r, cx, cy, rad, hard, flow, tgt) {
   const { w, h, d } = r, x0 = Math.max(0, Math.floor(cx - rad)), x1 = Math.min(w - 1, Math.ceil(cx + rad)), y0 = Math.max(0, Math.floor(cy - rad)), y1 = Math.min(h - 1, Math.ceil(cy + rad));
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
@@ -1006,7 +1053,7 @@ cv.addEventListener('pointerdown', e => {
   cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
   if (ptrs.size === 1) {
     if (brushMode()) { startStroke(e); return; }
-    if (tab === 'retoque') { g0 = { x: e.clientX, y: e.clientY, vx: V.x, vy: V.y, tap: true }; return; }
+    if (tab === 'retoque' || pick) { g0 = { x: e.clientX, y: e.clientY, vx: V.x, vy: V.y, tap: true }; return; }
     g0 = { x: e.clientX, y: e.clientY, vx: V.x, vy: V.y };
     const now = Date.now();
     if (now - lastTap < 300) {
@@ -1041,7 +1088,7 @@ cv.addEventListener('pointermove', e => {
 });
 const ptrEnd = e => {
   ptrs.delete(e.pointerId); endStroke();
-  if (!ptrs.size && g0 && g0.tap && tab === 'retoque') addSpot(e);
+  if (!ptrs.size && g0 && g0.tap) { if (pick) doPick(e); else if (tab === 'retoque') addSpot(e); }
   if (!ptrs.size) { g0 = null; setCmp(false); } else if (ptrs.size === 1) { const [p] = [...ptrs.values()]; g0 = { x: p[0], y: p[1], vx: V.x, vy: V.y }; }
 };
 ['pointerup', 'pointercancel'].forEach(t => cv.addEventListener(t, ptrEnd));

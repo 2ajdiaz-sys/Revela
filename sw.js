@@ -1,5 +1,5 @@
 // Revela service worker: works offline, refreshes files in the background.
-const CACHE = 'revela-v3';
+const CACHE = 'revela-v4';
 const ASSETS = ['./', './index.html', './app.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 self.addEventListener('install', e => {
