@@ -67,20 +67,22 @@ const AR = [['Original',0],['1:1',1],['4:5',.8],['3:2',1.5],['16:9',16/9],['9:16
 const ID = () => [[0,0],[1,1]];
 const Z8 = () => Array(8).fill(0);
 const GR0 = () => ({ s:{ h:220, s:0, l:0 }, m:{ h:30, s:0, l:0 }, h:{ h:45, s:0, l:0 }, a:{ h:30, s:0, l:0 }, b:50, ba:0 });
-const fresh = () => ({ p:{...D}, cv:{ m:ID(), r:ID(), g:ID(), b:ID() }, m:{ h:Z8(), s:Z8(), l:Z8() }, g:GR0(), k:[], c:{ k:0, f:0, th:0, ar:0 }, pre:'Original' });
+const fresh = () => ({ p:{...D}, cv:{ m:ID(), r:ID(), g:ID(), b:ID() }, m:{ h:Z8(), s:Z8(), l:Z8() }, g:GR0(), k:[], h:[], c:{ k:0, f:0, th:0, ar:0, pv:0, ph:0 }, pre:'Original' });
 const mergeG = g => { const f = GR0(); g = g || {}; return { s:{...f.s, ...g.s}, m:{...f.m, ...g.m}, h:{...f.h, ...g.h}, a:{...f.a, ...g.a}, b: g.b ?? f.b, ba: g.ba ?? f.ba }; };
-const norm = s => { const f = fresh(); s = s || {}; return { p:{...f.p, ...s.p}, cv:{...f.cv, ...s.cv}, m:{...f.m, ...s.m}, g: mergeG(s.g), k: (s.k || []).map(m => ({ ...m, a:{ ...KA0(), ...m.a } })), c:{...f.c, ...s.c}, pre: s.pre ?? null }; };
+const norm = s => { const f = fresh(); s = s || {}; return { p:{...f.p, ...s.p}, cv:{...f.cv, ...s.cv}, m:{...f.m, ...s.m}, g: mergeG(s.g), k: (s.k || []).map(m => ({ ...m, a:{ ...KA0(), ...m.a } })), h: s.h || [], c:{...f.c, ...s.c}, pre: s.pre ?? null }; };
 const look = s => JSON.parse(JSON.stringify({ p:s.p, cv:s.cv, m:s.m, g:s.g }));
 const presetLook = pr => { const f = fresh(); return { p:{...D, ...pr.p}, cv:{...f.cv, ...(pr.cv || {})}, m:{...f.m, ...(pr.m || {})}, g: mergeG(pr.g) }; };
-const DEFAULT = JSON.stringify({ ...look(fresh()), k: [], c: fresh().c });
-const isDefault = s => JSON.stringify({ ...look(s), k: s.k || [], c: s.c }) === DEFAULT;
+const DEFAULT = JSON.stringify({ ...look(fresh()), k: [], h: [], c: fresh().c });
+const isDefault = s => JSON.stringify({ ...look(s), k: s.k || [], h: s.h || [], c: { ...fresh().c, ...s.c } }) === DEFAULT;
 
 /* ---------- render engine (WebGL) ---------- */
 const cv = $('#cv');
 const gl = cv.getContext('webgl', { preserveDrawingBuffer: true, antialias: false });
 if (!gl) { document.body.innerHTML = '<p class="fatal">Este navegador no admite WebGL, que Revela necesita para procesar fotos. Prueba con Safari actualizado.</p>'; return; }
 const VS = 'attribute vec2 a;varying vec2 o;void main(){o=a;gl_Position=vec4(a.x*2.-1.,1.-a.y*2.,0.,1.);}';
-const FS = `#ifdef GL_FRAGMENT_PRECISION_HIGH
+const MAXV = gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS) || 224, NS = clamp(Math.floor((MAXV - 150) / 3), 1, 24);
+const FS = `#define NS ${NS}
+#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
@@ -89,12 +91,16 @@ varying vec2 o;uniform sampler2D img,blr,lut,mtx;uniform vec2 px,cs,ef,isz,gB;un
 uniform float th,k,fl,oa,uc,um,ug,kn,ov,ex,co,hi,sh,wh,bl,te,ti,vi,sa,cl,dh,vg,gr,fa,sp,nr;
 uniform float mh[8],ms[8],ml[8],mc[8];
 uniform vec4 gS,gM,gH,gG,kG1[8],kG2[8],kA1[8],kA2[8],kA3[8];
+uniform vec2 gP;uniform float hn;uniform vec4 hP[NS],hQ[NS],hC[NS];
 float L(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 vec3 hsv(vec3 c){vec4 K=vec4(0.,-1./3.,2./3.,-1.);vec4 p=mix(vec4(c.bg,K.wz),vec4(c.gb,K.xy),step(c.b,c.g));vec4 q=mix(vec4(p.xyw,c.r),vec4(c.r,p.yzx),step(p.x,c.r));float d=q.x-min(q.w,q.y);return vec3(abs(q.z+(q.w-q.y)/(6.*d+1e-10)),d/(q.x+1e-10),q.x);}
 vec3 rgb(vec3 c){vec3 p=abs(fract(c.xxx+vec3(1.,2./3.,1./3.))*6.-3.);return c.z*mix(vec3(1.),clamp(p-1.,0.,1.),c.y);}
-vec2 src(vec2 q){if(fl>.5)q.x=1.-q.x;vec2 p=(q-.5)*cs;float c=cos(th),s=sin(th);p=vec2(c*p.x-s*p.y,s*p.x+c*p.y);vec2 e=p/ef+.5;
+vec2 src(vec2 q){if(fl>.5)q.x=1.-q.x;vec2 p=(q-.5)*cs;p/=1.+dot(gP,p)/max(ef.x,ef.y);float c=cos(th),s=sin(th);p=vec2(c*p.x-s*p.y,s*p.x+c*p.y);vec2 e=p/ef+.5;
  if(k>2.5)return vec2(1.-e.y,e.x);if(k>1.5)return 1.-e;if(k>.5)return vec2(e.y,1.-e.x);return e;}
-vec3 T(vec2 u){return texture2D(img,u).rgb;}
+vec3 T(vec2 u){vec3 c=texture2D(img,u).rgb;if(hn<.5)return c;float M=max(isz.x,isz.y);
+ for(int i=0;i<NS;i++){if(float(i)>=hn)break;vec4 a=hP[i];float r=length((u-a.xy)*isz)/(a.z*M);
+  if(r<1.){vec3 s=texture2D(img,u+hQ[i].xy-a.xy).rgb+hC[i].rgb;c=mix(c,s,1.-smoothstep(a.w,1.,r));}}
+ return c;}
 vec3 tone(vec3 c,vec3 b,float E,float Co,float Hi,float Sh,float Wh,float Bl,float Te,float Ti,float Cl,float Dh){
  float y=L(c);c+=(c-b)*Cl*(1.-pow(abs(y*2.-1.),2.));
  c=(c-Dh*.12)/(1.-Dh*.12);c=mix(vec3(L(c)),c,1.+Dh*.3);
@@ -155,14 +161,17 @@ gl.uniform1i(un('img'), 0); gl.uniform1i(un('blr'), 1); gl.uniform1i(un('lut'), 
 gl.uniform1fv(un('mc'), BANDS.map(b => b[1]));
 const up = (i, t, s) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, s); };
 const MAXT = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), 4096);
-let iw = 0, ih = 0, loaded = null, anal = null, lutKey = '', small = null, rKey = '', rver = 0;
+let smallPx = null, iw = 0, ih = 0, loaded = null, anal = null, lutKey = '', small = null, rKey = '', rver = 0;
 const R = new Map(); // raster masks: rid -> {w,h,d:Uint8Array}
 
 function geo(st) {
-  const c = st.c, W = c.k % 2 ? ih : iw, H = c.k % 2 ? iw : ih, r = c.ar || W / H;
-  const t = Math.abs(c.th * Math.PI / 180), co = Math.cos(t), si = Math.sin(t);
-  const h = Math.min(W / (r * co + si), H / (r * si + co));
-  return { W, H, cw: r * h, ch: h };
+  const c = st.c, W = c.k % 2 ? ih : iw, H = c.k % 2 ? iw : ih, r = c.ar || W / H, M = Math.max(W, H);
+  const t = c.th * Math.PI / 180, co = Math.cos(t), si = Math.sin(t), gx = (c.ph || 0) / 100 * .8, gy = (c.pv || 0) / 100 * .8;
+  // largest crop of ratio r whose corners, after perspective and rotation, stay inside the photo
+  const fits = h => { const w = r * h; for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { let x = sx * w / 2, y = sy * h / 2; const d = 1 + (gx * x + gy * y) / M; if (d <= .05) return false; x /= d; y /= d;
+    if (Math.abs(co * x - si * y) > W / 2 + 1e-6 || Math.abs(si * x + co * y) > H / 2 + 1e-6) return false; } return true; };
+  let lo = 0, hi = Math.min(H, W / r) * 1.001; for (let i = 0; i < 32; i++) { const m = (lo + hi) / 2; if (fits(m)) lo = m; else hi = m; }
+  return { W, H, cw: r * lo, ch: lo, M, gx, gy };
 }
 function mono(Pt) {
   const n = Pt.length, xs = Pt.map(p => p[0]), ys = Pt.map(p => p[1]), d = [], m = [];
@@ -220,6 +229,11 @@ function setMasks(k, ovIdx) {
   if (n) { gl.uniform4fv(un('kG1'), G1); gl.uniform4fv(un('kG2'), G2); gl.uniform4fv(un('kA1'), A1); gl.uniform4fv(un('kA2'), A2); gl.uniform4fv(un('kA3'), A3); }
   setRaster(rids);
 }
+function setSpots(h) {
+  const n = Math.min(h.length, NS), A = new Float32Array(NS * 4), Bq = new Float32Array(NS * 4), C = new Float32Array(NS * 4);
+  h.slice(0, n).forEach((p, i) => { A.set([p.x, p.y, p.r, 1 - p.f * .9], i * 4); Bq.set([p.sx, p.sy, 0, 0], i * 4); C.set(p.m === 'clone' ? [0, 0, 0, 0] : [...(p.dc || [0, 0, 0]), 0], i * 4); });
+  gl.uniform1f(un('hn'), n); if (n) { gl.uniform4fv(un('hP'), A); gl.uniform4fv(un('hQ'), Bq); gl.uniform4fv(un('hC'), C); }
+}
 // o: {cmp, v:{z,x,y}, ov}
 function render(st, w, h, o = {}) {
   if (cv.width !== w) cv.width = w; if (cv.height !== h) cv.height = h;
@@ -236,6 +250,7 @@ function render(st, w, h, o = {}) {
   gl.uniform1f(un('ug'), gOn ? 1 : 0);
   if (gOn) { gl.uniform4fv(un('gS'), gradeVec(gr.s)); gl.uniform4fv(un('gM'), gradeVec(gr.m)); gl.uniform4fv(un('gH'), gradeVec(gr.h)); gl.uniform4fv(un('gG'), gradeVec(gr.a)); gl.uniform2f(un('gB'), gr.b / 100, gr.ba / 100); }
   setMasks(o.cmp ? [] : (st.k || []), o.ov ?? -1);
+  gl.uniform2f(un('gP'), g.gx, g.gy); setSpots(st.h || []);
   for (const k in D) gl.uniform1f(un(k), k === 'ex' ? (p[k] || 0) : (p[k] || 0) / 100);
   gl.drawArrays(gl.TRIANGLES, 0, 6);
 }
@@ -257,7 +272,7 @@ function setImage(src) {
   const b = document.createElement('canvas'), bs = 160 / Math.max(iw, ih);
   b.width = Math.max(2, Math.round(iw * bs)); b.height = Math.max(2, Math.round(ih * bs));
   const bx = b.getContext('2d', { willReadFrequently: true }); bx.imageSmoothingQuality = 'high'; bx.drawImage(small, 0, 0, b.width, b.height);
-  up(1, tB, b); anal = bx.getImageData(0, 0, b.width, b.height).data;
+  up(1, tB, b); anal = bx.getImageData(0, 0, b.width, b.height).data; smallPx = sx.getImageData(0, 0, small.width, small.height).data;
   if (c !== src) c.width = c.height = 1; // free memory early on iOS
 }
 async function ensureImage(rec) { if (loaded === rec.id) return; const im = await decode(rec.blob); setImage(im); loaded = rec.id; }
@@ -497,6 +512,9 @@ $('#installb').onclick = async () => { if (!bip) return; bip.prompt(); await bip
 let cur = null, S = fresh(), H = [], hp = -1, tab = 'luz', ch = 'm', band = 0, gz = 's', cmp = false, lock = false, edOpen = false;
 let V = { z: 1, x: 0, y: 0 }, thumbs = { b: [], u: [] }, dirty = true, manage = false, ksel = null, showOv = false;
 const B = { s: 60, h: 50, f: 70, e: 0, ...ls.get('brush', {}) };
+const HT = { s: 40, f: 40, m: 'heal', ...ls.get('heal', {}) };
+let hsel = null;
+const selSpot = () => S.h.find(p => p.id === hsel);
 const stage = $('#stage'), pn = $('#panel'), ovl = $('#ovl');
 const selMask = () => S.k.find(m => m.id === ksel);
 let need = 0;
@@ -534,14 +552,16 @@ function hist() {
 function o2u(ox, oy) {
   let qx = (ox - .5) / V.z + .5 + V.x, qy = (oy - .5) / V.z + .5 + V.y;
   if (S.c.f) qx = 1 - qx;
-  const g = geo(S), px = (qx - .5) * g.cw, py = (qy - .5) * g.ch, t = S.c.th * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+  const g = geo(S), t = S.c.th * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+  let px = (qx - .5) * g.cw, py = (qy - .5) * g.ch; const dd = 1 + (g.gx * px + g.gy * py) / g.M; px /= dd; py /= dd;
   const ex = (c * px - s * py) / g.W + .5, ey = (s * px + c * py) / g.H + .5, k = S.c.k;
   return k === 3 ? [1 - ey, ex] : k === 2 ? [1 - ex, 1 - ey] : k === 1 ? [ey, 1 - ex] : [ex, ey];
 }
 function u2o(ux, uy) {
   const k = S.c.k, [ex, ey] = k === 1 ? [1 - uy, ux] : k === 2 ? [1 - ux, 1 - uy] : k === 3 ? [uy, 1 - ux] : [ux, uy];
   const g = geo(S), px = (ex - .5) * g.W, py = (ey - .5) * g.H, t = S.c.th * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
-  let qx = (c * px + s * py) / g.cw + .5; const qy = (-s * px + c * py) / g.ch + .5;
+  let rx = c * px + s * py, ry = -s * px + c * py; const aa = (g.gx * rx + g.gy * ry) / g.M; rx /= 1 - aa; ry /= 1 - aa;
+  let qx = rx / g.cw + .5; const qy = ry / g.ch + .5;
   if (S.c.f) qx = 1 - qx;
   return [(qx - .5 - V.x) * V.z + .5, (qy - .5 - V.y) * V.z + .5];
 }
@@ -567,16 +587,42 @@ function drawOvl() {
         hd(u2stage(m.g[0], m.g[1]), 'c', '#ff5a36') + hd(u2stage(m.g[0] + rx, m.g[1]), 'x', '#fff') + hd(u2stage(m.g[0], m.g[1] - ry), 'y', '#fff');
     }
   }
+  if (edOpen && !cmp && tab === 'retoque') {
+    const M = Math.max(iw, ih), rad = (x, y, r) => { const a = u2stage(x, y), b = u2stage(x + r * M / iw, y); return [a, Math.hypot(b[0] - a[0], b[1] - a[1])]; };
+    const circ = (c, r, col, dash, w = 2) => `<circle cx="${c[0]}" cy="${c[1]}" r="${r}" fill="none" stroke="#000" stroke-opacity=".45" stroke-width="${w + 2}"/><circle cx="${c[0]}" cy="${c[1]}" r="${r}" fill="none" stroke="${col}" stroke-width="${w}"${dash ? ' stroke-dasharray="5 4"' : ''}/>`;
+    for (const sp of S.h) {
+      const [d, r] = rad(sp.x, sp.y, sp.r);
+      if (sp.id === hsel) {
+        const [o] = rad(sp.sx, sp.sy, sp.r), L = Math.hypot(o[0] - d[0], o[1] - d[1]) || 1, ux = (o[0] - d[0]) / L, uy = (o[1] - d[1]) / L;
+        if (L > 2 * r) h += `<path d="M${d[0] + ux * r} ${d[1] + uy * r}L${o[0] - ux * r} ${o[1] - uy * r}" stroke="#fff" stroke-width="1.5" stroke-dasharray="4 4"/>`;
+        h += circ(d, r, '#ff5a36', 0, 2.5) + circ(o, r, '#fff', 1) +
+          `<circle class="hd" data-h="hd" cx="${d[0]}" cy="${d[1]}" r="${Math.max(r, 22)}" fill="transparent"/><circle class="hd" data-h="hs" cx="${o[0]}" cy="${o[1]}" r="${Math.max(r, 22)}" fill="transparent"/>`;
+      } else h += circ(d, r, '#fff', 0, 1.5) + `<circle class="hd" data-h="s:${esc(sp.id)}" cx="${d[0]}" cy="${d[1]}" r="${Math.max(r, 18)}" fill="transparent"/>`;
+    }
+  }
+  if (edOpen && !cmp && tab === 'recorte') {
+    const sr = stage.getBoundingClientRect(), r = cv.getBoundingClientRect(), x0 = r.left - sr.left, y0 = r.top - sr.top;
+    for (let i = 1; i < 6; i++) { const x = x0 + r.width * i / 6, y = y0 + r.height * i / 6; h += `<path d="M${x} ${y0}V${y0 + r.height}M${x0} ${y}H${x0 + r.width}" stroke="#fff" stroke-opacity=".35" stroke-width="1"/>`; }
+  }
   if (bcur) h += `<circle cx="${bcur[0]}" cy="${bcur[1]}" r="${bcur[2]}" fill="none" stroke="#000" stroke-opacity=".5" stroke-width="3"/><circle cx="${bcur[0]}" cy="${bcur[1]}" r="${bcur[2]}" fill="none" stroke="#fff" stroke-width="1.5"${B.e ? ' stroke-dasharray="5 4"' : ''}/>`;
   ovl.innerHTML = h;
 }
 let hdrag = null;
 ovl.addEventListener('pointerdown', e => {
-  const t = e.target.closest('[data-h]'); const m = selMask(); if (!t || !m) return;
+  const t = e.target.closest('[data-h]'); if (!t) return;
+  if (tab === 'retoque') {
+    e.stopPropagation(); const id = t.dataset.h;
+    if (id.startsWith('s:')) { hsel = id.slice(2); panel(); return; }
+    const sp = selSpot(); if (!sp) return; ovl.setPointerCapture(e.pointerId);
+    hdrag = { id, sp, start: o2u(...clientToO(e.clientX, e.clientY)), g0: [sp.x, sp.y, sp.sx, sp.sy] }; return;
+  }
+  const m = selMask(); if (!m) return;
   e.stopPropagation(); ovl.setPointerCapture(e.pointerId);
   hdrag = { id: t.dataset.h, m, start: o2u(...clientToO(e.clientX, e.clientY)), g0: [...m.g] }; showOv = false; syncOvChip();
 });
 ovl.addEventListener('pointermove', e => {
+  if (hdrag && hdrag.sp) { const { id, sp, start, g0 } = hdrag, [ux, uy] = o2u(...clientToO(e.clientX, e.clientY)), dx = ux - start[0], dy = uy - start[1];
+    if (id === 'hd') { sp.x = g0[0] + dx; sp.y = g0[1] + dy; } else { sp.sx = g0[2] + dx; sp.sy = g0[3] + dy; } spotFix(sp); req(); return; }
   if (!hdrag) return; const { id, m, start, g0 } = hdrag, [ux, uy] = o2u(...clientToO(e.clientX, e.clientY)), M = Math.max(iw, ih);
   if (id === 'a') { m.g[0] = ux; m.g[1] = uy; }
   else if (id === 'b') { m.g[2] = ux; m.g[3] = uy; }
@@ -586,7 +632,7 @@ ovl.addEventListener('pointermove', e => {
   else if (id === 'y') m.g[3] = Math.max(.01, Math.abs(uy - m.g[1]) * ih / M);
   req();
 });
-const hEnd = () => { if (hdrag) { hdrag = null; commit(); } };
+const hEnd = () => { if (hdrag) { hdrag = null; commit(); req(); } };
 ovl.addEventListener('pointerup', hEnd); ovl.addEventListener('pointercancel', hEnd);
 function syncOvChip() { const c = $('#kov'); if (c) c.classList.toggle('on', showOv); }
 
@@ -638,10 +684,12 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveN
 
 /* sliders */
 const MK = { mh: 'h', ms: 's', ml: 'l' };
-const UNSIGNED = new Set(['bs', 'bh', 'bf', 'kf', 'klo', 'khi', 'kft', 'gb']);
+const UNSIGNED = new Set(['bs', 'bh', 'bf', 'kf', 'klo', 'khi', 'kft', 'gb', 'hs', 'hf']);
 function getV(k) {
   const m = selMask();
   if (k === 'th') return S.c.th;
+  if (k === 'pv' || k === 'ph') return S.c[k] || 0;
+  if (k === 'hs' || k === 'hf') return HT[k[1]];
   if (MK[k]) return S.m[MK[k]][band];
   if (k.startsWith('k_')) return m ? m.a[k.slice(2)] : 0;
   if (k === 'kf') return m ? m.f : 0;
@@ -655,6 +703,8 @@ function getV(k) {
 function setV(k, v) {
   const m = selMask();
   if (k === 'th') { S.c.th = v; dirty = true; return; }
+  if (k === 'pv' || k === 'ph') { S.c[k] = v; dirty = true; V = { z: 1, x: 0, y: 0 }; return; }
+  if (k === 'hs' || k === 'hf') { HT[k[1]] = v; ls.set('heal', HT); const sp = selSpot(); if (sp) { if (k === 'hf') sp.f = v / 100; else { sp.r = spotR(); spotFix(sp); } } return; }
   if (k === 'bs' || k === 'bh' || k === 'bf') { B[k[1]] = v; ls.set('brush', B); return; }
   if (k.startsWith('k_') || k === 'kf' || k === 'klo' || k === 'khi' || k === 'kft') {
     if (!m) return;
@@ -667,13 +717,13 @@ function setV(k, v) {
   else S.p[k] = v;
   S.pre = null;
 }
-const fmt = (k, v) => k === 'th' ? v.toFixed(1) + '°' : k === 'bs' ? Math.round(v) + ' px' : UNSIGNED.has(k) ? String(Math.round(v)) : (v > 0 ? '+' : '') + (k === 'ex' || k === 'k_ex' ? v.toFixed(2) : Math.round(v));
+const fmt = (k, v) => k === 'th' ? v.toFixed(1) + '°' : k === 'bs' || k === 'hs' ? Math.round(v) + ' px' : UNSIGNED.has(k) ? String(Math.round(v)) : (v > 0 ? '+' : '') + (k === 'ex' || k === 'k_ex' ? v.toFixed(2) : Math.round(v));
 function fill(i) {
   const mn = +i.min, mx = +i.max, v = +i.value, z = (Math.max(mn, 0) - mn) / (mx - mn) * 100, p = (v - mn) / (mx - mn) * 100;
   i.style.setProperty('--a', Math.min(z, p) + '%'); i.style.setProperty('--b', Math.max(z, p) + '%');
 }
 const row = (k, l, mn = -100, mx = 100, st = 1) => `<div class="row${k === 'te' || k === 'k_te' ? ' tt' : k === 'ti' || k === 'k_ti' ? ' tn' : ''}"><label for="s-${k}">${l}</label><button class="val" id="o-${k}" aria-label="Restablecer ${l}"></button><input type="range" id="s-${k}" min="${mn}" max="${mx}" step="${st}"></div>`;
-const RESET = { bs: 60, bh: 50, bf: 70, kf: 50, klo: 65, khi: 100, kft: 10, gb: 50 };
+const RESET = { bs: 60, bh: 50, bf: 70, kf: 50, klo: 65, khi: 100, kft: 10, gb: 50, hs: 40, hf: 40 };
 function sync() { pn.querySelectorAll('input[type=range]').forEach(i => { const k = i.id.slice(2), v = getV(k); i.value = v; fill(i); $('#o-' + k).textContent = fmt(k, v); }); }
 
 function makeThumbs() {
@@ -711,13 +761,21 @@ function panel() {
     wheelUI();
   }
   else if (tab === 'mascaras') maskPanel();
+  else if (tab === 'retoque') {
+    const sp = selSpot();
+    pn.innerHTML = '<h2>Corrector</h2><div class="chips">' + [['heal', 'Corregir'], ['clone', 'Clonar']].map(([m, n]) => `<button class="chip${(sp ? sp.m : HT.m) === m ? ' on' : ''}" data-hm="${m}">${n}</button>`).join('') + '</div>' +
+      row('hs', 'Tamaño', 10, 200) + row('hf', 'Suavidad', 0, 100) +
+      `<p class="hint">Toca una mancha, una mota de polvo o un objeto pequeño para borrarlo. Revela elige de dónde copiar; arrastra el círculo discontinuo para cambiar el origen.${NS < 24 ? '' : ''}</p>` +
+      (S.h.length ? `<div class="chips"><button class="chip" id="hdel"${sp ? '' : ' disabled'}>Quitar punto</button><button class="chip" id="hclr" style="color:var(--bad)">Quitar todos</button></div><p class="info" style="margin-top:8px">${S.h.length} de ${NS} puntos</p>` : '');
+  }
   else if (tab === 'curva') {
     pn.innerHTML = '<h2>Curva de tonos</h2><div class="chips">' + [['m', 'RGB'], ['r', 'Rojo'], ['g', 'Verde'], ['b', 'Azul']].map(([c, n]) => `<button class="chip${ch === c ? ' on' : ''}" data-ch="${c}">${n}</button>`).join('') +
       '</div><div class="cbox"><canvas id="cc"></canvas><div class="cside"><p class="hint" style="margin-top:0">Toca para añadir un punto y arrástralo para moverlo. Toca un punto sin moverlo para quitarlo.</p><button class="chip" id="creset">Restablecer curva</button></div></div>';
     curveUI();
   }
   else pn.innerHTML = '<h2>Recortar y girar</h2><div class="sub">Proporción</div><div class="chips">' + AR.map(([n, v]) => `<button class="chip${Math.abs(S.c.ar - v) < 1e-6 ? ' on' : ''}" data-ar="${v}">${n}</button>`).join('') +
-    '</div><div class="sub">Orientación</div><div class="chips"><button class="chip" id="rot">Girar 90°</button><button class="chip" id="flip">Voltear</button></div>' + row('th', 'Enderezar', -45, 45, .1);
+    '</div><div class="sub">Orientación</div><div class="chips"><button class="chip" id="rot">Girar 90°</button><button class="chip" id="flip">Voltear</button></div>' + row('th', 'Enderezar', -45, 45, .1) +
+    '<div class="sub">Perspectiva</div>' + row('pv', 'Vertical') + row('ph', 'Horizontal') + '<p class="hint">Endereza edificios que se inclinan hacia atrás o paredes fotografiadas de lado. La cuadrícula te ayuda a alinear las líneas.</p>';
   sync(); req();
 }
 function maskPanel() {
@@ -785,7 +843,7 @@ function wdraw() {
 $('#tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.t; manage = false; panel(); pn.scrollTop = 0; b.scrollIntoView({ inline: 'nearest', block: 'nearest' }); };
 pn.addEventListener('input', e => {
   const i = e.target; if (i.type !== 'range') return;
-  const k = i.id.slice(2), v = +i.value; setV(k, v); fill(i); $('#o-' + k).textContent = fmt(k, v); if (k !== 'bs' && k !== 'bh' && k !== 'bf') req();
+  const k = i.id.slice(2), v = +i.value; setV(k, v); fill(i); $('#o-' + k).textContent = fmt(k, v); if (k !== 'bs' && k !== 'bh' && k !== 'bf' && !((k === 'hs' || k === 'hf') && !selSpot())) req();
 });
 pn.addEventListener('change', e => { if (e.target.type === 'range') { commit(); if (tab === 'mezcla') panel(); } });
 pn.addEventListener('click', async e => {
@@ -805,6 +863,9 @@ pn.addEventListener('click', async e => {
   if (b.dataset.ch) { ch = b.dataset.ch; panel(); return; }
   if (b.dataset.mk) { ksel = b.dataset.mk; panel(); return; }
   if (b.id === 'kadd') { actions([['Pincel', () => addMask('brush')], ['Degradado lineal', () => addMask('linear')], ['Degradado radial', () => addMask('radial')], ['Seleccionar cielo', () => addMask('sky')], ['Seleccionar personas', () => addMask('person')], ['Rango de luminancia', () => addMask('lum')]], 'Nueva máscara'); return; }
+  if (b.dataset.hm) { HT.m = b.dataset.hm; ls.set('heal', HT); const sp = selSpot(); if (sp) { sp.m = HT.m; commit(); req(); } panel(); return; }
+  if (b.id === 'hdel') { S.h = S.h.filter(p => p.id !== hsel); hsel = null; commit(); panel(); return; }
+  if (b.id === 'hclr') { if (await ask('¿Quitar todos los puntos corregidos?', 'Quitar todos')) { S.h = []; hsel = null; commit(); panel(); } return; }
   if (b.dataset.be != null) { B.e = +b.dataset.be; ls.set('brush', B); panel(); return; }
   const m = selMask();
   if (b.id === 'kov') { showOv = !showOv; syncOvChip(); req(); return; }
@@ -867,6 +928,45 @@ function cdraw() {
   A.forEach(p => { x.beginPath(); x.arc(p[0] * s, (1 - p[1]) * s, 6 * d, 0, 7); x.fillStyle = '#0e0f12'; x.fill(); x.stroke(); });
 }
 
+/* healing / clone spots */
+function spotR() { // brush diameter in screen px -> radius as a fraction of the photo's long side
+  const r = cv.getBoundingClientRect(), a = o2u(.5, .5), b = o2u(.5 + 10 / r.width, .5);
+  return Math.max(.002, Math.hypot((b[0] - a[0]) * iw, (b[1] - a[1]) * ih) / 10 * HT.s / 2 / Math.max(iw, ih));
+}
+function ringStats(cx, cy, rr, w, h) { // colours around a circle on the small copy of the photo
+  const out = [];
+  for (const f of [1.15, 1.45]) for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2, x = clamp(Math.round(cx + Math.cos(a) * rr * f), 0, w - 1), y = clamp(Math.round(cy + Math.sin(a) * rr * f), 0, h - 1), j = (y * w + x) * 4; out.push(smallPx[j], smallPx[j + 1], smallPx[j + 2]); }
+  return out;
+}
+function spotFix(sp) { // colour correction so the copied patch blends with its new surroundings
+  if (!smallPx) return; const w = small.width, h = small.height, rr = Math.max(1.5, sp.r * Math.max(w, h));
+  const a = ringStats(sp.x * w, sp.y * h, rr, w, h), b = ringStats(sp.sx * w, sp.sy * h, rr, w, h), m = [0, 0, 0];
+  for (let i = 0; i < a.length; i++) m[i % 3] += (a[i] - b[i]) / 255 / (a.length / 3);
+  sp.dc = m.map(v => +v.toFixed(4));
+}
+function findSource(sp) { // pick the nearby patch whose surroundings best match the spot's
+  const w = small.width, h = small.height, rr = Math.max(1.5, sp.r * Math.max(w, h)), cx = sp.x * w, cy = sp.y * h, ref = ringStats(cx, cy, rr, w, h);
+  let best = 1e18, bx = cx + 2.5 * rr, by = cy;
+  for (const dist of [2.3, 3, 4]) for (let i = 0; i < 16; i++) {
+    const a = i / 16 * Math.PI * 2, x = cx + Math.cos(a) * dist * rr, y = cy + Math.sin(a) * dist * rr;
+    if (x - 1.5 * rr < 0 || y - 1.5 * rr < 0 || x + 1.5 * rr >= w || y + 1.5 * rr >= h) continue;
+    if (S.h.some(o => Math.hypot(o.x * w - x, o.y * h - y) < (o.r * Math.max(w, h) + rr))) continue;
+    const c = ringStats(x, y, rr, w, h); let e = 0; for (let k = 0; k < c.length; k++) e += (c[k] - ref[k]) ** 2;
+    let inner = 0, mu = 0; const v = []; for (let k = 0; k < 9; k++) { const xx = clamp(Math.round(x + (k % 3 - 1) * rr * .5), 0, w - 1), yy = clamp(Math.round(y + ((k / 3 | 0) - 1) * rr * .5), 0, h - 1), j = (yy * w + xx) * 4, l = smallPx[j] + smallPx[j + 1] + smallPx[j + 2]; v.push(l); mu += l / 9; }
+    for (const l of v) inner += (l - mu) ** 2;
+    e += inner * 2 + dist * 50;
+    if (e < best) { best = e; bx = x; by = y; }
+  }
+  sp.sx = bx / w; sp.sy = by / h;
+}
+function addSpot(e) {
+  if (S.h.length >= NS) { toast(`Máximo ${NS} puntos por foto`); return; }
+  const [ox, oy] = clientToO(e.clientX, e.clientY); if (ox < 0 || oy < 0 || ox > 1 || oy > 1) return;
+  const [x, y] = o2u(ox, oy); if (x < 0 || y < 0 || x > 1 || y > 1) return;
+  const sp = { id: uid(), x, y, r: spotR(), f: HT.f / 100, m: HT.m, sx: x, sy: y };
+  findSource(sp); spotFix(sp); S.h.push(sp); hsel = sp.id; commit(); panel(); req();
+}
+
 /* brush painting */
 let stroke = null;
 const brushMode = () => tab === 'mascaras' && !cmp && selMask() && !!selMask().rid;
@@ -906,6 +1006,7 @@ cv.addEventListener('pointerdown', e => {
   cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
   if (ptrs.size === 1) {
     if (brushMode()) { startStroke(e); return; }
+    if (tab === 'retoque') { g0 = { x: e.clientX, y: e.clientY, vx: V.x, vy: V.y, tap: true }; return; }
     g0 = { x: e.clientX, y: e.clientY, vx: V.x, vy: V.y };
     const now = Date.now();
     if (now - lastTap < 300) {
@@ -916,7 +1017,7 @@ cv.addEventListener('pointerdown', e => {
     }
     lastTap = now; if (V.z <= 1.01 && !(tab === 'mascaras' && selMask())) setCmp(true);
   } else if (ptrs.size === 2) {
-    endStroke(); setCmp(false); const [a, b] = [...ptrs.values()];
+    endStroke(); setCmp(false); if (g0) g0.tap = false; const [a, b] = [...ptrs.values()];
     const m = rel((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
     g0 = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), z: V.z, qx: (m[0] - .5) / V.z + .5 + V.x, qy: (m[1] - .5) / V.z + .5 + V.y };
   }
@@ -928,6 +1029,7 @@ cv.addEventListener('pointermove', e => {
   }
   ptrs.set(e.pointerId, [e.clientX, e.clientY]);
   if (stroke && ptrs.size === 1) { strokeAt(e); return; }
+  if (g0 && g0.tap && Math.hypot(e.clientX - g0.x, e.clientY - g0.y) > 8) g0.tap = false;
   if (ptrs.size === 2 && g0 && g0.d) {
     const [a, b] = [...ptrs.values()], m = rel((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
     const z = clamp(g0.z * Math.hypot(a[0] - b[0], a[1] - b[1]) / g0.d, 1, 8);
@@ -939,6 +1041,7 @@ cv.addEventListener('pointermove', e => {
 });
 const ptrEnd = e => {
   ptrs.delete(e.pointerId); endStroke();
+  if (!ptrs.size && g0 && g0.tap && tab === 'retoque') addSpot(e);
   if (!ptrs.size) { g0 = null; setCmp(false); } else if (ptrs.size === 1) { const [p] = [...ptrs.values()]; g0 = { x: p[0], y: p[1], vx: V.x, vy: V.y }; }
 };
 ['pointerup', 'pointercancel'].forEach(t => cv.addEventListener(t, ptrEnd));

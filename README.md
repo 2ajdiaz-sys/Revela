@@ -12,7 +12,8 @@ Editor de fotos para el móvil que se instala como una app (PWA). Funciona sin c
 - Efectos: claridad, quitar neblina, viñeta, grano, desvanecer.
 - Detalle: enfoque y reducción de ruido.
 - Curva de tonos RGB y por canal.
-- Recorte por proporciones, giro, volteo y enderezado.
+- Recorte por proporciones, giro, volteo, enderezado y corrección de perspectiva vertical y horizontal.
+- Corrector: borra manchas y objetos pequeños tocándolos; elige solo de dónde copiar (modo corregir o clonar).
 - Filtros incluidos y filtros propios; copiar y pegar ajustes, también en varias fotos a la vez.
 - Comparar con el original, zoom con pellizco, histograma, deshacer y rehacer.
 - Exportar en JPEG o PNG a varios tamaños, directo a Fotos con la hoja de compartir.
